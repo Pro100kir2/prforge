@@ -354,10 +354,29 @@ class Orchestrator:
         main_branches = ['main', 'master', 'develop']
         if current_branch not in main_branches:
             self.logger.debug(f"Branch {current_branch} is a feature branch, checking for existing PR")
+            # PRs live under the remote branch name, which may differ from
+            # the local one (e.g. 'feature/x-3' tracking 'origin/feature/x')
+            pr_branch = self.git_ops.get_upstream_branch() or current_branch
+            if pr_branch != current_branch:
+                self.logger.info(f"Ветка {current_branch} трекает {pr_branch}, ищем PR по upstream-имени")
             # Check if there's a PR for this branch
-            pr_state = self.github_client.get_pull_request_state(current_branch)
+            pr_state = self.github_client.get_pull_request_state(pr_branch)
             self.logger.info(f"PR state for current branch {current_branch}: {pr_state}")
-            
+
+            # In a linked worktree main is checked out elsewhere, so every
+            # 'checkout main' below is impossible — keep working on the
+            # current branch instead.
+            if self.git_ops.in_linked_worktree():
+                if pr_state == PRState.MERGED:
+                    raise GitOperationError(
+                        f"PR для ветки {current_branch} уже слит, но это linked worktree — "
+                        f"удалите его вручную: git worktree remove <путь>"
+                    )
+                self.logger.info(
+                    f"Linked worktree: main занят основным чекаутом, продолжаем работу на ветке {current_branch}"
+                )
+                return current_branch
+
             if pr_state != PRState.NOT_FOUND:
                 self.logger.info(f"Обнаружен существующий PR для ветки {current_branch}")
                 
@@ -685,12 +704,14 @@ class Orchestrator:
             custom_message=self.custom_commit_message
         )
         
-        # Check if PR exists for this branch
-        existing_pr = self.github_client.get_pull_request_by_branch(branch_name)
-        
+        # Check if PR exists for this branch — by the remote branch name,
+        # which may differ from the local one
+        pr_branch = self.git_ops.get_upstream_branch() or branch_name
+        existing_pr = self.github_client.get_pull_request_by_branch(pr_branch)
+
         # Check CI status if PR exists
         if existing_pr:
-            ci_status = self.github_client.get_pr_checks(branch_name)
+            ci_status = self.github_client.get_pr_checks(pr_branch)
             if ci_status['status'] == 'failure':
                 self.logger.warning(f"CI checks failed для PR #{ci_status.get('pr_number', 'unknown')}")
                 if self.interactive:
@@ -734,7 +755,7 @@ class Orchestrator:
         # Ask about PR creation if not already exists
         if not existing_pr:
             if self.create_pr or self._ask_create_pr():
-                self._create_pull_request(branch_name, commit_message, analysis)
+                self._create_pull_request(pr_branch, commit_message, analysis)
             else:
                 self.logger.info("Pull Request не создан. Вы можете создать его позже вручную.")
         
