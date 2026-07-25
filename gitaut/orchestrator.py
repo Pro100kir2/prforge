@@ -507,7 +507,7 @@ class Orchestrator:
                         except GitOperationError as e:
                             self.logger.error(f"Не удалось удалить локальную ветку {branch}: {e}")
                             raise
-                        
+
                         # Delete remote branch
                         try:
                             self.git_ops.delete_remote_branch(branch)
