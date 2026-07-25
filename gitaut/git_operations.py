@@ -124,7 +124,47 @@ class GitOperations:
             GitOperationError: If command fails.
         """
         return self._run_git_command(['git', 'branch', '--show-current'])
-    
+
+    def get_upstream_branch(self) -> Optional[str]:
+        """
+        Get the remote-tracking branch of the current branch, without the
+        remote prefix (e.g. 'feature/x' for 'origin/feature/x').
+
+        The local and remote branch names may differ, so PR lookups and
+        pushes must use this name, not the local one.
+
+        Returns:
+            Upstream branch name, or None if no upstream is configured.
+        """
+        try:
+            output = self._run_git_command(
+                ['git', 'rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'],
+                ignore_dry_run=True
+            )
+            if '/' not in output:
+                return None
+            return output.split('/', 1)[1]
+        except GitOperationError:
+            return None
+
+    def in_linked_worktree(self) -> bool:
+        """
+        Check if the current directory is a linked git worktree (not the
+        main checkout). In a linked worktree branches checked out elsewhere
+        (e.g. main) cannot be checked out here.
+
+        Returns:
+            True if inside a linked worktree, False otherwise.
+        """
+        try:
+            git_dir = self._run_git_command(
+                ['git', 'rev-parse', '--absolute-git-dir'], ignore_dry_run=True)
+            common_dir = self._run_git_command(
+                ['git', 'rev-parse', '--git-common-dir'], ignore_dry_run=True)
+            return os.path.abspath(common_dir) != os.path.abspath(git_dir)
+        except GitOperationError:
+            return False
+
     def check_for_unfinished_operations(self) -> Optional[str]:
         """
         Check for unfinished Git operations (merge, rebase, cherry-pick).
@@ -448,10 +488,21 @@ class GitOperations:
         if set_upstream:
             self._run_git_command(['git', 'push', '-u', 'origin', branch_name])
         else:
-            if force:
-                self._run_git_command(['git', 'push', '--force', 'origin', branch_name])
+            # The tracked remote branch may be named differently from the
+            # local one; push via refspec so we update it instead of
+            # creating a new remote branch with the local name. The upstream
+            # is resolved from HEAD, so only apply it to the current branch.
+            upstream = None
+            if branch_name == self.get_current_branch():
+                upstream = self.get_upstream_branch()
+            if upstream and upstream != branch_name:
+                refspec = f'{branch_name}:{upstream}'
             else:
-                self._run_git_command(['git', 'push', 'origin', branch_name])
+                refspec = branch_name
+            if force:
+                self._run_git_command(['git', 'push', '--force', 'origin', refspec])
+            else:
+                self._run_git_command(['git', 'push', 'origin', refspec])
         self.logger.success(f"Pushed branch: {branch_name}")
     
     def pull(self, branch: str = '') -> None:
