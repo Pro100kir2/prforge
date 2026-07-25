@@ -567,12 +567,30 @@ class Orchestrator:
                 # Check if we're on a feature branch
                 if current_branch not in main_branches:
                     self.logger.debug(f"Branch {current_branch} is a feature branch, checking PR status")
-                    # Check PR status for current branch
-                    pr_state = self.github_client.get_pull_request_state(current_branch)
-                    self.logger.info(f"PR state for branch {current_branch}: {pr_state}")
+                    # The local and upstream branch names may differ; PRs and
+                    # remote branches exist under the upstream name.
+                    pr_branch = self.git_ops.get_upstream_branch() or current_branch
+                    pr_state = self.github_client.get_pull_request_state(pr_branch)
+                    self.logger.info(f"PR state for branch {pr_branch}: {pr_state}")
 
                     if pr_state == PRState.MERGED:
-                        self.logger.info(f"PR для ветки {current_branch} был слит")
+                        self.logger.info(f"PR для ветки {pr_branch} был слит")
+
+                        if self.git_ops.in_linked_worktree():
+                            # main is checked out elsewhere and the local
+                            # branch is held by this worktree — only the
+                            # remote branch can be cleaned up from here.
+                            try:
+                                self.git_ops.delete_remote_branch(pr_branch)
+                                self.logger.success(f"✓ Удалена удалённая ветка origin/{pr_branch}")
+                            except GitOperationError as e:
+                                self.logger.error(f"✗ Не удалось удалить удалённую ветку origin/{pr_branch}: {e}")
+                            self.logger.info(
+                                f"Linked worktree: ветка {current_branch} занята этим worktree. "
+                                "Завершите работу и удалите его: git worktree remove <путь>")
+                            self.logger.info("Мониторинг завершён после слияния PR")
+                            return
+
                         self.logger.info("Удаляем ветку и переключаемся на main")
 
                         try:
@@ -621,12 +639,12 @@ class Orchestrator:
                                 raise
 
                             # Delete remote branch with detailed logging
-                            self.logger.info(f"Удаление удалённой ветки origin/{current_branch}")
+                            self.logger.info(f"Удаление удалённой ветки origin/{pr_branch}")
                             try:
-                                self.git_ops.delete_remote_branch(current_branch)
-                                self.logger.success(f"✓ Удалена удалённая ветка origin/{current_branch}")
+                                self.git_ops.delete_remote_branch(pr_branch)
+                                self.logger.success(f"✓ Удалена удалённая ветка origin/{pr_branch}")
                             except GitOperationError as e:
-                                self.logger.error(f"✗ Не удалось удалить удалённую ветку origin/{current_branch}: {e}")
+                                self.logger.error(f"✗ Не удалось удалить удалённую ветку origin/{pr_branch}: {e}")
 
                             # Exit monitoring after successful cleanup
                             self.logger.info("Мониторинг завершён после удаления слитой ветки")

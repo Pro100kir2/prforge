@@ -150,6 +150,63 @@ class TestCheckExistingWorkflowInWorktree:
             make_orchestrator(github)._check_existing_workflow()
 
 
+class TestMonitorPullRequests:
+    def test_pr_lookup_uses_upstream_name(self, repo, monkeypatch):
+        _, wt = repo
+        monkeypatch.chdir(wt)
+
+        def interrupt(_seconds):
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr('gitaut.orchestrator.time.sleep', interrupt)
+        github = MagicMock()
+        github.get_pull_request_state.return_value = PRState.OPEN
+
+        make_orchestrator(github)._monitor_pull_requests()
+
+        assert github.get_pull_request_state.call_args_list[0].args == ('feature/one',)
+
+    def test_merged_pr_in_worktree_deletes_remote_and_exits(self, repo, monkeypatch):
+        _, wt = repo
+        monkeypatch.chdir(wt)
+        github = MagicMock()
+        github.get_pull_request_state.return_value = PRState.MERGED
+
+        make_orchestrator(github)._monitor_pull_requests()
+
+        current = subprocess.run(
+            ['git', 'branch', '--show-current'],
+            cwd=wt, capture_output=True, text=True, check=True).stdout.strip()
+        assert current == 'feature/one-3'
+        remote_heads = subprocess.run(
+            ['git', 'ls-remote', '--heads', 'origin'],
+            cwd=wt, capture_output=True, text=True, check=True).stdout
+        assert 'refs/heads/feature/one' not in remote_heads
+
+    def test_merged_pr_in_main_checkout_deletes_remote_by_upstream_name(self, repo, monkeypatch):
+        work, _ = repo
+        run(['git', 'checkout', '--track', '-b', 'feature/one-local',
+             'origin/feature/one'], work)
+        monkeypatch.chdir(work)
+        github = MagicMock()
+        github.get_pull_request_state.return_value = PRState.MERGED
+
+        make_orchestrator(github)._monitor_pull_requests()
+
+        current = subprocess.run(
+            ['git', 'branch', '--show-current'],
+            cwd=work, capture_output=True, text=True, check=True).stdout.strip()
+        assert current == 'main'
+        local_branches = subprocess.run(
+            ['git', 'branch', '--list'],
+            cwd=work, capture_output=True, text=True, check=True).stdout
+        assert 'feature/one-local' not in local_branches
+        remote_heads = subprocess.run(
+            ['git', 'ls-remote', '--heads', 'origin'],
+            cwd=work, capture_output=True, text=True, check=True).stdout
+        assert 'refs/heads/feature/one' not in remote_heads
+
+
 class TestContinueExistingWorkflowUpstreamLookup:
     def test_pr_lookup_and_ci_use_upstream_name(self, repo, monkeypatch):
         _, wt = repo
