@@ -19,7 +19,8 @@ from .error_handler import (
     RemoteNotFoundError,
     GitOperationError,
     GitHubError,
-    GitHubNotAuthenticatedError
+    GitHubNotAuthenticatedError,
+    UserCancelledError
 )
 from .git_operations import GitOperations
 from .github_client import GitHubClient, PRState
@@ -114,6 +115,9 @@ class Orchestrator:
                 
                 return result
                 
+        except UserCancelledError as e:
+            self.logger.info(f"Workflow отменен пользователем: {e}")
+            return False
         except (GitAutomationError, GitOperationError, GitHubError) as e:
             error_msg = self.error_handler.handle_error(e, "workflow execution")
             self.logger.failure(f"Workflow failed: {error_msg}")
@@ -781,7 +785,7 @@ class Orchestrator:
             
             if choice == '3':
                 print("\nСкрипт завершен.")
-                return True
+                raise UserCancelledError("Пользователь завершил работу без добавления файлов")
             
             if choice == '1':
                 # Add to git
@@ -1161,8 +1165,9 @@ class Orchestrator:
     
     def _commit_changes(self, commit_message: str, amend: bool = False) -> None:
         """
-        Stage and commit changes automatically.
-        Adds ALL changes without user intervention.
+        Stage and commit changes with selective logic:
+        - Tracked files (modified): auto-add
+        - Untracked files (new): ask for confirmation in interactive mode
         
         Args:
             commit_message: Commit message to use.
@@ -1173,14 +1178,44 @@ class Orchestrator:
         # Get status to check for all changes
         status = self.git_ops.get_status()
         
-        # Add ALL changes automatically using git add -A
-        # This handles staged, unstaged, and deleted files correctly
-        try:
-            self.git_ops.add_all_changes()
-            self.logger.success("Added all changes to staging area")
-        except GitOperationError as e:
-            self.logger.error(f"Не удалось добавить изменения в staging area: {e}")
-            raise
+        # Auto-add tracked files (staged + unstaged modified files)
+        # These are files that git already knows about
+        tracked_files = [f for f in status.staged_files + status.unstaged_files 
+                        if not self._is_deleted_file(f)]
+        if tracked_files:
+            self.logger.debug(f"Auto-adding tracked files: {tracked_files}")
+            try:
+                self.git_ops.add_files(tracked_files)
+                self.logger.success(f"Added {len(tracked_files)} tracked file(s)")
+            except GitOperationError as e:
+                self.logger.error(f"Не удалось добавить tracked файлы: {e}")
+                raise
+        
+        # Handle untracked files (new files) - ask for confirmation
+        if status.untracked_files:
+            # Filter out sensitive files
+            safe_new_files = [f for f in status.untracked_files 
+                            if not any(sensitive in f for sensitive in self.sensitive_files)]
+            
+            if safe_new_files:
+                if self.interactive:
+                    print(f"\nНовые файлы для добавления:")
+                    for f in safe_new_files:
+                        print(f"  - {f}")
+                    print("\nДобавить эти файлы? (Y/n): ", end='')
+                    response = InputValidator.sanitize_input(input())
+                    try:
+                        if InputValidator.validate_yes_no(response):
+                            self.git_ops.add_files(safe_new_files)
+                            self.logger.success(f"Added {len(safe_new_files)} new file(s)")
+                        else:
+                            self.logger.info("Новые файлы не добавлены")
+                    except ValueError as e:
+                        self.logger.warning(f"Invalid input: {e}")
+                        self.logger.info("Новые файлы не добавлены")
+                else:
+                    self.logger.info(f"Найдено {len(safe_new_files)} новых файла(ов). Используйте --interactive для подтверждения.")
+                    self.logger.info("Новые файлы не добавлены")
         
         # Check if there are any staged changes before committing
         status_after = self.git_ops.get_status()

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from gitaut.logger import Logger
 from gitaut.orchestrator import Orchestrator
+from gitaut.error_handler import UserCancelledError
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -137,9 +138,12 @@ def main() -> int:
             logger.success("Workflow успешно завершен")
             return 0
         else:
-            logger.failure("Workflow завершен с ошибкой")
-            return 1
+            logger.info("Workflow завершен")
+            return 0
             
+    except UserCancelledError as e:
+        logger.info(f"Workflow отменен пользователем: {e}")
+        return 0
     except KeyboardInterrupt:
         logger.warning("Прервано пользователем")
         return 130

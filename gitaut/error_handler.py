@@ -73,6 +73,11 @@ class CheckoutError(GitAutomationError):
     pass
 
 
+class UserCancelledError(GitAutomationError):
+    """Raised when user cancels the workflow intentionally."""
+    pass
+
+
 class ErrorHandler:
     """Centralized error handler with user-friendly messages."""
     
