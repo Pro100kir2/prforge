@@ -43,7 +43,8 @@ class Orchestrator:
         create_pr: bool = False,
         amend: bool = False,
         custom_branch_name: Optional[str] = None,
-        custom_commit_message: Optional[str] = None
+        custom_commit_message: Optional[str] = None,
+        auto_delete_branches: bool = False
     ):
         """
         Initialize orchestrator.
@@ -56,6 +57,7 @@ class Orchestrator:
             amend: If True, amend last commit instead of creating new one.
             custom_branch_name: Optional custom branch name.
             custom_commit_message: Optional custom commit message.
+            auto_delete_branches: If True, automatically delete branches without confirmation.
         """
         self.logger = logger
         self.dry_run = dry_run
@@ -64,6 +66,7 @@ class Orchestrator:
         self.amend = amend
         self.custom_branch_name = custom_branch_name
         self.custom_commit_message = custom_commit_message
+        self.auto_delete_branches = auto_delete_branches
         
         # Initialize error handler
         self.error_handler = ErrorHandler(logger)
@@ -322,20 +325,15 @@ class Orchestrator:
                     "Обнаружены незакоммиченные изменения в чувствительных файлах.\n"
                     "Убедитесь, что .gitignore, .env и другие конфигурационные файлы в порядке."
                 )
-                
-                if not self.interactive:
-                    self.logger.info("Используйте --interactive для подтверждения работы с изменениями.")
-                    return
             
-            if self.interactive:
-                print("\nОбнаружены незакоммиченные изменения. Продолжить? (Y/n): ", end='')
-                response = InputValidator.sanitize_input(input())
-                try:
-                    if not InputValidator.validate_yes_no(response):
-                        raise GitOperationError("Отменено пользователем")
-                except ValueError as e:
-                    self.logger.warning(f"Invalid input: {e}")
-                    raise GitOperationError("Отменено пользователем из-за неверного ввода")
+            print("\nОбнаружены незакоммиченные изменения. Продолжить? (Y/n): ", end='')
+            response = InputValidator.sanitize_input(input())
+            try:
+                if not InputValidator.validate_yes_no(response):
+                    raise GitOperationError("Отменено пользователем")
+            except ValueError as e:
+                self.logger.warning(f"Invalid input: {e}")
+                raise GitOperationError("Отменено пользователем из-за неверного ввода")
     
     def _check_existing_workflow(self) -> Optional[str]:
         """
@@ -364,6 +362,20 @@ class Orchestrator:
                 # If PR is merged, delete the branch
                 if pr_state == PRState.MERGED:
                     self.logger.info(f"PR для ветки {current_branch} был слит. Удаляем ветку.")
+                    
+                    # Ask for confirmation unless auto-delete is enabled
+                    if not self.auto_delete_branches:
+                        print(f"\nУдалить ветку {current_branch}? (Y/n): ", end='')
+                        response = InputValidator.sanitize_input(input())
+                        try:
+                            if not InputValidator.validate_yes_no(response):
+                                self.logger.info(f"Ветка {current_branch} не удалена")
+                                return None
+                        except ValueError as e:
+                            self.logger.warning(f"Invalid input: {e}")
+                            self.logger.info(f"Ветка {current_branch} не удалена")
+                            return None
+                    
                     try:
                         # Switch to main branch first (cannot delete current branch)
                         try:
@@ -498,6 +510,20 @@ class Orchestrator:
                 
                 if pr_state == PRState.MERGED:
                     self.logger.info(f"Обнаружена слитая ветка: {branch}")
+                    
+                    # Ask for confirmation unless auto-delete is enabled
+                    if not self.auto_delete_branches:
+                        print(f"\nУдалить ветку {branch}? (Y/n): ", end='')
+                        response = InputValidator.sanitize_input(input())
+                        try:
+                            if not InputValidator.validate_yes_no(response):
+                                self.logger.info(f"Ветка {branch} не удалена")
+                                continue
+                        except ValueError as e:
+                            self.logger.warning(f"Invalid input: {e}")
+                            self.logger.info(f"Ветка {branch} не удалена")
+                            continue
+                    
                     try:
                         # Delete local branch with force since PR is confirmed merged
                         # Git may think branch is not fully merged to remote even though PR is merged
@@ -555,6 +581,19 @@ class Orchestrator:
                     if pr_state == PRState.MERGED:
                         self.logger.info(f"PR для ветки {current_branch} был слит")
                         self.logger.info("Удаляем ветку и переключаемся на main")
+
+                        # Ask for confirmation unless auto-delete is enabled
+                        if not self.auto_delete_branches:
+                            print(f"\nУдалить ветку {current_branch}? (Y/n): ", end='')
+                            response = InputValidator.sanitize_input(input())
+                            try:
+                                if not InputValidator.validate_yes_no(response):
+                                    self.logger.info(f"Ветка {current_branch} не удалена")
+                                    return
+                            except ValueError as e:
+                                self.logger.warning(f"Invalid input: {e}")
+                                self.logger.info(f"Ветка {current_branch} не удалена")
+                                return
 
                         try:
                             # Switch to main
@@ -1149,17 +1188,14 @@ class Orchestrator:
                     if result.error:
                         self.logger.error(f"Error: {result.error}")
             
-            if self.interactive:
-                print("\nPre-commit hooks failed. Продолжить коммит? (Y/n): ", end='')
-                response = InputValidator.sanitize_input(input())
-                try:
-                    if not InputValidator.validate_yes_no(response):
-                        raise GitOperationError("Отменено пользователем из-за failed pre-commit hooks")
-                except ValueError as e:
-                    self.logger.warning(f"Invalid input: {e}")
-                    raise GitOperationError("Отменено пользователем из-за неверного ввода")
-            else:
-                self.logger.info("Используйте --interactive для подтверждения коммита с failed hooks")
+            print("\nPre-commit hooks failed. Продолжить коммит? (Y/n): ", end='')
+            response = InputValidator.sanitize_input(input())
+            try:
+                if not InputValidator.validate_yes_no(response):
+                    raise GitOperationError("Отменено пользователем из-за failed pre-commit hooks")
+            except ValueError as e:
+                self.logger.warning(f"Invalid input: {e}")
+                raise GitOperationError("Отменено пользователем из-за неверного ввода")
         else:
             self.logger.success("All pre-commit hooks passed")
     
@@ -1198,24 +1234,28 @@ class Orchestrator:
                             if not any(sensitive in f for sensitive in self.sensitive_files)]
             
             if safe_new_files:
-                if self.interactive:
-                    print(f"\nНовые файлы для добавления:")
-                    for f in safe_new_files:
-                        print(f"  - {f}")
-                    print("\nДобавить эти файлы? (Y/n): ", end='')
-                    response = InputValidator.sanitize_input(input())
-                    try:
-                        if InputValidator.validate_yes_no(response):
-                            self.git_ops.add_files(safe_new_files)
-                            self.logger.success(f"Added {len(safe_new_files)} new file(s)")
-                        else:
-                            self.logger.info("Новые файлы не добавлены")
-                    except ValueError as e:
-                        self.logger.warning(f"Invalid input: {e}")
-                        self.logger.info("Новые файлы не добавлены")
-                else:
-                    self.logger.info(f"Найдено {len(safe_new_files)} новых файла(ов). Используйте --interactive для подтверждения.")
-                    self.logger.info("Новые файлы не добавлены")
+                print(f"\nНовые файлы обнаружены:")
+                for f in safe_new_files:
+                    print(f"  - {f}")
+                print("\nВарианты:")
+                print("1. Добавить в git")
+                print("2. Добавить в .gitignore")
+                print("3. Пропустить")
+                print("\nВыберите вариант (1/2/3): ", end='')
+                response = InputValidator.sanitize_input(input())
+                try:
+                    choice = InputValidator.validate_menu_choice(response, ['1', '2', '3'])
+                    if choice == '1':
+                        self.git_ops.add_files(safe_new_files)
+                        self.logger.success(f"Added {len(safe_new_files)} new file(s) to git")
+                    elif choice == '2':
+                        self.git_ops.add_to_gitignore(safe_new_files)
+                        self.logger.success(f"Added {len(safe_new_files)} new file(s) to .gitignore")
+                    else:
+                        self.logger.info("Новые файлы пропущены")
+                except ValueError as e:
+                    self.logger.warning(f"Invalid input: {e}")
+                    self.logger.info("Новые файлы пропущены")
         
         # Check if there are any staged changes before committing
         status_after = self.git_ops.get_status()

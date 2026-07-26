@@ -725,3 +725,23 @@ class GitOperations:
                     self.logger.debug(f"Added {file_path} to .gitignore")
         
         self.logger.success(f"Added {len(file_paths)} file(s) to .gitignore")
+    
+    def stash_changes(self) -> None:
+        """
+        Stash current changes.
+        
+        Raises:
+            GitOperationError: If stash fails.
+        """
+        self._run_git_command(['git', 'stash'])
+        self.logger.success("Changes stashed")
+    
+    def pop_stash(self) -> None:
+        """
+        Pop the most recent stash.
+        
+        Raises:
+            GitOperationError: If pop fails.
+        """
+        self._run_git_command(['git', 'stash', 'pop'])
+        self.logger.success("Stash popped")

@@ -28,14 +28,17 @@ def parse_arguments() -> argparse.Namespace:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Примеры использования:
-  # Запуск в автоматическом режиме
+  # Запуск в интерактивном режиме (по умолчанию)
   python main.py
+  
+  # Автоматический режим без подтверждений (кроме удаления веток)
+  python main.py --auto
+  
+  # Автоматический режим с автоматическим удалением веток
+  python main.py --auto --auto-delete-branches
   
   # Dry-run режим (показать действия без выполнения)
   python main.py --dry-run
-  
-  # Интерактивный режим с подтверждениями
-  python main.py --interactive
   
   # Кастомное название ветки
   python main.py --branch-name feat/my-custom-feature
@@ -55,9 +58,9 @@ def parse_arguments() -> argparse.Namespace:
     )
     
     parser.add_argument(
-        '--interactive',
+        '--auto',
         action='store_true',
-        help='Интерактивный режим с подтверждениями'
+        help='Автоматический режим без подтверждений (кроме удаления веток)'
     )
     
     parser.add_argument(
@@ -97,6 +100,12 @@ def parse_arguments() -> argparse.Namespace:
         help='Директория для лог файлов (по умолчанию: только консоль)'
     )
     
+    parser.add_argument(
+        '--auto-delete-branches',
+        action='store_true',
+        help='Автоматически удалять ветки без подтверждения'
+    )
+    
     return parser.parse_args()
 
 
@@ -118,7 +127,8 @@ def main() -> int:
     
     # Log configuration
     logger.debug(f"Dry-run: {args.dry_run}")
-    logger.debug(f"Interactive: {args.interactive}")
+    logger.debug(f"Auto mode: {args.auto}")
+    logger.debug(f"Auto-delete branches: {args.auto_delete_branches}")
     logger.debug(f"Custom branch name: {args.branch_name}")
     logger.debug(f"Custom commit message: {args.commit_message}")
     
@@ -126,11 +136,12 @@ def main() -> int:
     orchestrator = Orchestrator(
         logger=logger,
         dry_run=args.dry_run,
-        interactive=args.interactive,
+        interactive=not args.auto,  # Default is interactive, --auto makes it non-interactive
         create_pr=args.create_pr,
         amend=args.amend,
         custom_branch_name=args.branch_name,
-        custom_commit_message=args.commit_message
+        custom_commit_message=args.commit_message,
+        auto_delete_branches=args.auto_delete_branches
     )
     
     # Run workflow
